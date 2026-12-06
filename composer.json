@@ -1,0 +1,53 @@
+{
+    "name": "bleedingdeacons/principle",
+    "description": "The post-quantum envelope Link, Monitor and Freedom use: X-Wing (ML-KEM-768 + X25519) with AES-256-GCM. A Composer library, not a WordPress plugin.",
+    "type": "library",
+    "license": "MIT (Modified)",
+    "authors": [
+        {
+            "name": "The Bleeding Deacons"
+        }
+    ],
+    "minimum-stability": "stable",
+    "require": {
+        "php": ">=8.6",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "ext-sodium": "*",
+        "ext-zlib": "*"
+    },
+    "require-dev": {
+        "pestphp/pest": "^5.2",
+        "phpstan/phpstan": "^2.3",
+        "phpunit/phpunit": "^13.0",
+        "squizlabs/php_codesniffer": "^4.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Principle\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Principle\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "pest",
+        "phpcs": "phpcs --standard=.phpcs.xml.dist",
+        "phpcs:fix": "phpcbf --standard=.phpcs.xml.dist",
+        "phpstan": "phpstan analyse --memory-limit=1G",
+        "check": [
+            "@phpcs",
+            "@phpstan",
+            "@test"
+        ]
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    }
+}

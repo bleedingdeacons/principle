@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<ruleset name="principle">
+    <description>PSR-12 coding standard for the Principle library.</description>
+
+    <file>src</file>
+    <file>tests</file>
+
+    <arg name="basepath" value="."/>
+    <arg name="extensions" value="php"/>
+    <arg name="colors"/>
+
+    <rule ref="PSR12">
+        <!-- Line endings are normalised by git (`* text=auto`): the index is LF, the
+             Windows working copy may be CRLF. This sniff only ever fires locally. -->
+        <exclude name="Generic.Files.LineEndings"/>
+
+        <!-- PSR-12's 120-character limit, as in the rest of the suite. -->
+        <exclude name="Generic.Files.LineLength"/>
+    </rule>
+</ruleset>
