@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Where a MAUI app keeps its Principle keys. Three builds: Android and every
+    other head (net10.0) use MAUI's SecureStorage; iOS talks to the keychain
+    itself and references no MAUI package at all, so that Monitor's
+    notification extension, which has very little memory, can use it too.
+  -->
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net10.0-android;net10.0-ios</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
+
+    <PackageId>Principle.Maui</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>The Bleeding Deacons</Authors>
+    <Company>The Bleeding Deacons</Company>
+    <Product>Principle for .NET MAUI</Product>
+    <Description>Keeps a device's Principle keys in Android's secure storage or the iOS keychain, and shares them with an iOS notification extension.</Description>
+    <PackageTags>maui;android;ios;keychain;post-quantum</PackageTags>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/bleedingdeacons/principle</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/bleedingdeacons/principle</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Copyright>Don't take yourself too damn seriously</Copyright>
+    <DebugType>embedded</DebugType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
+    <Compile Remove="SecureStorageVault.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) != 'ios'">
+    <Compile Remove="Platforms\iOS\**" />
+    <!-- The oldest version the apps use or have used, not the newest: an app on
+         an older one than this would fail to restore. -->
+    <PackageReference Include="Microsoft.Maui.Essentials" Version="10.0.90" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TheBleedingDeacons.Principle\TheBleedingDeacons.Principle.csproj" />
+  </ItemGroup>
+
+</Project>

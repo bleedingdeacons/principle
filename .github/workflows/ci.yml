@@ -1,0 +1,199 @@
+name: CI
+
+# The PHP half. The C# half is dotnet.yml: ci-local runs every job in this file
+# in a container that has PHP and no .NET.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  # PR runs share one group per ref, so pushing again cancels the superseded
+  # run. Runs on main get a group of their own (run_id is unique) and therefore
+  # queue behind nothing — a run that never *starts* must not be able to block
+  # every run after it, which is what a single shared group allowed.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+
+    # 8.6 is the declared floor and the PHP every site runs, so it is the one
+    # leg. Steps that write something shared are pinned to the floor leg
+    # below, so a newer PHP can be added later with no other change.
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.6']
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@e8d43d139fbfbe401c32ef3a3a32e14075f20122 # main 2026-11-20, the first ref with PHP 8.6 stable (2.40.0 still treats it as nightly)
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, sodium, openssl, zlib
+          tools: composer:v2
+          coverage: none
+
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php${{ matrix.php }}-composer-${{ hashFiles('composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-php${{ matrix.php }}-composer-
+
+      # --- Gates -----------------------------------------------------------
+      # These fail the build.
+
+      - name: Validate composer.json
+        run: composer validate
+
+      - name: Composer audit
+        # --locked reads composer.lock directly, so this needs no vendor/.
+        #
+        # --abandoned=report pins today's behaviour. The default becomes "fail"
+        # in Composer 3, which would turn an unmaintained package into a build
+        # failure without anyone having chosen that.
+        run: composer audit --locked --abandoned=report
+
+      - name: Semgrep
+        if: matrix.php == '8.6'
+        # Diff-aware on a pull request, the whole tree on main. Skips without
+        # a token, rather than scanning with a smaller ruleset and passing.
+        # Do not tag a release from a commit whose scan is red.
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          if [ -z "${SEMGREP_APP_TOKEN:-}" ]; then
+            echo 'SEMGREP_APP_TOKEN is not set - skipping the scan.'
+            echo 'Set it as an organisation secret to enable this gate.'
+            exit 0
+          fi
+          python3 -m pip install --quiet semgrep==1.174.0
+          semgrep ci
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Lint PHP syntax
+        run: |
+          status=0
+          while IFS= read -r -d '' file; do
+            if ! out=$(php -l "$file" 2>&1); then
+              echo "$out"
+              status=1
+            fi
+          done < <(find src tests -name '*.php' -print0)
+          exit $status
+
+      - name: Give PHP X-Wing
+        # The runner's PHP has no sodium_crypto_kem_*, so from here on `php`,
+        # and everything Composer starts, runs in a container that does. See
+        # the Dockerfile. ci-local's image already has it, so this does nothing
+        # there.
+        run: |
+          has_xwing() { php -r 'exit(function_exists("sodium_crypto_kem_enc") ? 0 : 1);'; }
+          if has_xwing; then
+            echo 'PHP already has it.'
+            exit 0
+          fi
+          docker build --quiet --tag php-xwing --build-arg "PHP_VERSION=${{ matrix.php }}" .github/php
+          bin="$RUNNER_TEMP/php-xwing"
+          mkdir "$bin"
+          cp "$(command -v composer)" "$bin/composer"
+          cat > "$bin/php" <<SH
+          #!/bin/sh
+          exec docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env CI=true \
+            --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --volume "$bin:$bin:ro" \
+            --workdir "\$PWD" php-xwing php "\$@"
+          SH
+          chmod +x "$bin/php"
+          echo "$bin" >> "$GITHUB_PATH"
+          PATH="$bin:$PATH"
+          php --version
+          has_xwing
+
+      - name: PHPStan
+        run: composer phpstan
+
+      - name: PHPStan badge is resolvable
+        # Once only: the result is identical on both legs, and running it on
+        # both has them writing the same paths at the same time.
+        if: matrix.php == '8.6'
+        # The README badge is a shields.io dynamic badge: it reads
+        # parameters.level straight out of phpstan.neon.dist, parsed as YAML.
+        # NEON is not YAML — it only parses because this config sticks to
+        # YAML-compatible syntax. Add a NEON-specific construct (%placeholder%,
+        # entity::method, @service) and the badge quietly degrades to
+        # "no result", so assert here that the parse still yields a level.
+        run: |
+          python3 - <<'PY'
+          import sys, yaml
+          cfg = yaml.safe_load(open('phpstan.neon.dist')) or {}
+          level = cfg.get('parameters', {}).get('level')
+          if not isinstance(level, int):
+              sys.exit('phpstan.neon.dist no longer yields an integer '
+                       'parameters.level when parsed as YAML — the README '
+                       'badge would show "no result".')
+          print('badge resolves: level', level)
+          PY
+
+      - name: PHPUnit
+        run: composer test -- --coverage-clover build/logs/clover.xml
+
+      - name: PHPCS
+        run: composer phpcs
+
+      - name: PHPCS badge is resolvable
+        # Once only: the result is identical on both legs, and running it on
+        # both has them writing the same paths at the same time.
+        if: matrix.php == '8.6'
+        # The README badge is a shields.io dynamic badge: it reads the first
+        # top-level <rule ref> straight out of .phpcs.xml.dist via the XPath
+        # /ruleset/rule[1]/@ref, so the badge always states the standard this
+        # repo actually enforces. Reorder the ruleset so a different rule comes
+        # first and the badge silently starts advertising that instead, so
+        # assert here that the query still yields the base standard.
+        run: |
+          python3 - <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse('.phpcs.xml.dist').getroot()
+          rules = root.findall('rule')
+          ref = rules[0].get('ref') if rules else None
+          if ref != 'PSR12':
+              sys.exit('The first top-level <rule> in .phpcs.xml.dist is '
+                       f'{ref!r}, not "PSR12" — the README badge would '
+                       'advertise the wrong standard.')
+          print('badge resolves:', ref)
+          PY
+
+      # --- Advisory --------------------------------------------------------
+      # Reported but not enforced.
+
+      - name: Upload coverage to Coveralls (advisory)
+        # Once only: the result is identical on both legs, and running it on
+        # both has them writing the same paths at the same time.
+        if: matrix.php == '8.6'
+        # Reports a coverage number, for the PHP half; does not gate the build.
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        continue-on-error: true
+        with:
+          file: build/logs/clover.xml
+          format: clover
+          github-token: ${{ secrets.GITHUB_TOKEN }}

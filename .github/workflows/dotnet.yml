@@ -1,0 +1,85 @@
+name: .NET
+
+# The C# half. The PHP half is ci.yml, which says why they are apart.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  principle:
+    name: Principle
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: dotnet
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build TheBleedingDeacons.Principle.Tests/TheBleedingDeacons.Principle.Tests.csproj --configuration Release
+
+      - name: Verify formatting
+        run: |
+          dotnet format TheBleedingDeacons.Principle/TheBleedingDeacons.Principle.csproj --verify-no-changes
+          dotnet format TheBleedingDeacons.Principle.Tests/TheBleedingDeacons.Principle.Tests.csproj --verify-no-changes
+
+      - name: Test
+        run: dotnet TheBleedingDeacons.Principle.Tests/bin/Release/net10.0/TheBleedingDeacons.Principle.Tests.dll
+
+      - name: Check for vulnerable packages
+        run: |
+          dotnet list TheBleedingDeacons.Principle/TheBleedingDeacons.Principle.csproj package --vulnerable --include-transitive | tee vulnerable.txt
+          ! grep -q 'has the following vulnerable packages' vulnerable.txt
+
+  maui:
+    name: Principle.Maui
+    # Windows, because the iOS workload does not install on Linux.
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: dotnet
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Java
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install the Android and iOS workloads
+        run: dotnet workload install android ios
+
+      - name: Build
+        run: dotnet build TheBleedingDeacons.Principle.Maui/TheBleedingDeacons.Principle.Maui.csproj --configuration Release
+
+      - name: Verify formatting
+        run: dotnet format TheBleedingDeacons.Principle.Maui/TheBleedingDeacons.Principle.Maui.csproj --verify-no-changes

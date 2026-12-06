@@ -1,0 +1,94 @@
+name: Release
+
+# A v* tag is the release, for both halves. Composer reads the tag itself; this
+# packs Principle and Principle.Maui at the tag's version, pushes them to GitHub
+# Packages and attaches them to a GitHub Release.
+#
+# Tag a commit on main whose CI and .NET runs are green.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write   # the GitHub Release
+  packages: write   # the NuGet push
+
+jobs:
+  release:
+    # Windows, because the iOS workload does not install on Linux.
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: dotnet
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Derive version from tag
+        id: version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Tag '$GITHUB_REF_NAME' is not of the form v<major>.<minor>.<patch>[-prerelease]"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          case "$VERSION" in
+            *-*) echo "flags=--prerelease" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "flags="             >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Setup Java
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install the Android and iOS workloads
+        run: dotnet workload install android ios
+
+      - name: Test
+        run: |
+          dotnet build TheBleedingDeacons.Principle.Tests/TheBleedingDeacons.Principle.Tests.csproj --configuration Release
+          dotnet TheBleedingDeacons.Principle.Tests/bin/Release/net10.0/TheBleedingDeacons.Principle.Tests.dll
+
+      - name: Pack
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for project in TheBleedingDeacons.Principle TheBleedingDeacons.Principle.Maui; do
+            dotnet pack "$project/$project.csproj" \
+              --configuration Release \
+              -p:Version="$VERSION" \
+              -p:ContinuousIntegrationBuild=true \
+              --output artifacts
+          done
+
+      - name: Push to GitHub Packages
+        env:
+          NUGET_API_KEY: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for package in artifacts/*.nupkg; do
+            dotnet nuget push "$package" \
+              --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" \
+              --api-key "$NUGET_API_KEY" \
+              --skip-duplicate
+          done
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLAGS: ${{ steps.version.outputs.flags }}
+        run: gh release create "$GITHUB_REF_NAME" artifacts/*.nupkg --title "$GITHUB_REF_NAME" --generate-notes $FLAGS
