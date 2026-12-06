@@ -43,37 +43,8 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: mbstring, sodium, openssl, zlib
-          tools: composer:v2, phpize
-          # pcov drives PHPUnit's line coverage for the Coveralls upload
-          # below. Much faster than xdebug for coverage-only runs.
-          coverage: pcov
-
-      - name: Give PHP X-Wing
-        # ext-sodium has sodium_crypto_kem_* only when it was built against
-        # libsodium 1.0.22 or later, and the runner's is older. ci-local's
-        # image already has it, so this does nothing there.
-        env:
-          LIBSODIUM_VERSION: 1.0.22
-          LIBSODIUM_SHA256: adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
-        run: |
-          has_xwing() { php -r 'exit(function_exists("sodium_crypto_kem_enc") ? 0 : 1);'; }
-          if has_xwing; then
-            echo 'PHP already has it.'
-            exit 0
-          fi
-          cd "$RUNNER_TEMP"
-          curl -fsSLo libsodium.tar.gz "https://download.libsodium.org/libsodium/releases/libsodium-$LIBSODIUM_VERSION.tar.gz"
-          echo "$LIBSODIUM_SHA256  libsodium.tar.gz" | sha256sum -c -
-          tar -xzf libsodium.tar.gz
-          (cd "libsodium-$LIBSODIUM_VERSION" && ./configure --quiet --prefix=/usr/local --disable-static && make -s -j"$(nproc)" && sudo make -s install)
-          sudo ldconfig
-          mkdir php-src
-          curl -fsSL "https://www.php.net/distributions/php-$(php -r 'echo PHP_VERSION;').tar.gz" | tar -xz -C php-src --strip-components=1
-          (cd php-src/ext/sodium && phpize && PKG_CONFIG_PATH=/usr/local/lib/pkgconfig ./configure --quiet --with-sodium && make -s -j"$(nproc)" && sudo make -s install)
-          if ! has_xwing; then
-            php -r 'echo "ext-sodium still has no X-Wing: libsodium ", SODIUM_LIBRARY_VERSION, "\n";'
-            exit 1
-          fi
+          tools: composer:v2
+          coverage: none
 
       - name: Get Composer cache directory
         id: composer-cache
@@ -130,6 +101,33 @@ jobs:
             fi
           done < <(find src tests -name '*.php' -print0)
           exit $status
+
+      - name: Give PHP X-Wing
+        # The runner's PHP has no sodium_crypto_kem_*, so from here on `php`,
+        # and everything Composer starts, runs in a container that does. See
+        # the Dockerfile. ci-local's image already has it, so this does nothing
+        # there.
+        run: |
+          has_xwing() { php -r 'exit(function_exists("sodium_crypto_kem_enc") ? 0 : 1);'; }
+          if has_xwing; then
+            echo 'PHP already has it.'
+            exit 0
+          fi
+          docker build --quiet --tag php-xwing --build-arg "PHP_VERSION=${{ matrix.php }}" .github/php
+          bin="$RUNNER_TEMP/php-xwing"
+          mkdir "$bin"
+          cp "$(command -v composer)" "$bin/composer"
+          cat > "$bin/php" <<SH
+          #!/bin/sh
+          exec docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp --env CI=true \
+            --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --volume "$bin:$bin:ro" \
+            --workdir "\$PWD" php-xwing php "\$@"
+          SH
+          chmod +x "$bin/php"
+          echo "$bin" >> "$GITHUB_PATH"
+          PATH="$bin:$PATH"
+          php --version
+          has_xwing
 
       - name: PHPStan
         run: composer phpstan
