@@ -1,6 +1,6 @@
 {
     "name": "bleedingdeacons/principle",
-    "description": "The post-quantum envelope Link, Monitor and Freedom use: X-Wing (ML-KEM-768 + X25519) with AES-256-GCM. A Composer library, not a WordPress plugin.",
+    "description": "The suite's encryption: the post-quantum envelope Link, Monitor and Freedom use, X-Wing (ML-KEM-768 + X25519) with AES-256-GCM, and the AES-256-GCM a plugin stores its own secrets with. A Composer library, not a WordPress plugin.",
     "type": "library",
     "license": "MIT (Modified)",
     "authors": [
