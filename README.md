@@ -1,4 +1,4 @@
-# Principle — Post-quantum Envelopes
+# Principle — Encryption
 
 [![CI](https://github.com/bleedingdeacons/principle/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bleedingdeacons/principle/actions/workflows/ci.yml)
 [![.NET](https://github.com/bleedingdeacons/principle/actions/workflows/dotnet.yml/badge.svg?branch=main)](https://github.com/bleedingdeacons/principle/actions/workflows/dotnet.yml)
@@ -13,7 +13,9 @@
 
 How the Bleeding Deacons suite encrypts something to one phone or tablet, so that recording it today and breaking it with a quantum computer later gets nobody anywhere.
 
-Link's messages, Monitor's alerts and Freedom's secret settings all use it. It is one format with two implementations, kept in one repository with one set of test vectors so they cannot drift:
+It also has the encryption a WordPress plugin uses for the secrets it [stores for itself](#storing-a-secret-in-php).
+
+Link's messages, Monitor's alerts and Freedom's secret settings all use the envelope. It is one format with two implementations, kept in one repository with one set of test vectors so they cannot drift:
 
 | | Package | Used by |
 |---|---|---|
@@ -79,6 +81,26 @@ $device->open($envelope, Purpose::LINK_MESSAGE);          // the JSON, or null
 ```
 
 **Several plugins may ship this, and one copy serves them all**: whichever autoloader asks first. So v1 only ever gains things, and a consumer uses something new only once every other consumer has been released with it.
+
+## Storing a secret, in PHP
+
+A plugin that keeps a client secret or an access token has to read it back, so it cannot use the envelope: the site would hold both halves of the key. `Principle\Storage` encrypts those, from v1.1.0, with AES-256-GCM and a key derived from the site's auth salt. A copy of the database is then not enough to read them.
+
+```php
+use Principle\Storage\Cipher;
+use Principle\Storage\EncryptionException;
+
+$cipher = Cipher::forSite('reach-secrets');               // a label per use, never changed
+$stored = $cipher->encrypt($secret);                      // throws EncryptionException
+$secret = $cipher->decrypt($stored);                      // null: it does not open
+```
+
+- **Stored values are base64 of IV (12 bytes) ‖ tag (16) ‖ ciphertext**, under SHA-256 of `wp_salt('auth')`, `|` and the label. That is what the plugins stored before this existed, so neither can change.
+- **`encrypt()` throws rather than returning something to store.** Keep the old value, and never fall back to the plaintext.
+- **`decrypt()` returns null, not an empty string**, so a secret that no longer opens is not mistaken for an empty one. It happens to all of them when the site's salt is changed.
+- **A plugin with a key of its own** passes it: `new Cipher(fn (): ?string => …)`, 32 bytes, or null when there is none. It is asked for each time, because WordPress's salts are not there while plugins load.
+
+The post-quantum half does not apply here. AES-256 is not what a quantum computer breaks.
 
 ## Opening, in C#
 

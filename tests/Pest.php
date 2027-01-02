@@ -3,4 +3,4 @@
 declare(strict_types=1);
 
 // Pest needs this file to exist. The specs use nothing beyond Pest itself:
-// there is no WordPress here to stand in for.
+// the one WordPress function Principle calls, wp_salt(), is in Support/wp-salt.php.

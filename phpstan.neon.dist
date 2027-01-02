@@ -14,3 +14,6 @@ parameters:
     treatPhpDocTypesAsCertain: false
     paths:
         - src
+    # WordPress's wp_salt(), which SiteKey calls. The rest of Principle needs no WordPress.
+    scanFiles:
+        - tests/Support/wp-salt.php
